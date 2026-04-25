@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import argparse
 import logging
 import math
 from collections.abc import Sequence
+from pathlib import Path
 
 import pandas as pd
 
@@ -855,16 +857,89 @@ def generate_std_data(
     return std_data, std_stats
 
 
-def load_input_data() -> pd.DataFrame:
+def load_input_data(input_path: str | Path = "input_data.csv") -> pd.DataFrame:
     """Load the assignment input CSV using Pandas."""
-    return pd.read_csv("input_data.csv")
+    return pd.read_csv(input_path)
+
+
+def write_output_tables(
+    output_dir: Path,
+    qc_data: pd.DataFrame,
+    qc_stats: pd.DataFrame,
+    std_data: pd.DataFrame,
+    std_stats: pd.DataFrame,
+    invalid_row_log: pd.DataFrame | None = None,
+) -> None:
+    """
+    Persist assignment outputs so reviewers can inspect exact table artifacts.
+
+    Files written:
+    - output/qc_data.csv
+    - output/qc_stats.csv
+    - output/std_data.csv
+    - output/std_stats.csv
+    - output/invalid_rows.csv (only when non-empty)
+    """
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    qc_data.to_csv(output_dir / "qc_data.csv", index=False)
+    qc_stats.to_csv(output_dir / "qc_stats.csv", index=False)
+    std_data.to_csv(output_dir / "std_data.csv", index=False)
+    std_stats.to_csv(output_dir / "std_stats.csv", index=False)
+
+    if invalid_row_log is not None and not invalid_row_log.empty:
+        invalid_row_log.to_csv(output_dir / "invalid_rows.csv", index=False)
+    else:
+        invalid_path = output_dir / "invalid_rows.csv"
+        if invalid_path.exists():
+            invalid_path.unlink()
+
+
+def _build_cli_parser() -> argparse.ArgumentParser:
+    """Create CLI for evaluator-friendly execution."""
+    parser = argparse.ArgumentParser(
+        description="Generate QC/STD assignment tables and write CSV outputs.",
+    )
+    parser.add_argument(
+        "--input",
+        type=Path,
+        default=Path("input_data.csv"),
+        help="Path to input CSV (default: input_data.csv).",
+    )
+    parser.add_argument(
+        "--lloq",
+        type=float,
+        default=15.0,
+        help="Lower limit of quantitation (default: 15.0).",
+    )
+    parser.add_argument(
+        "--uloq",
+        type=float,
+        default=1300.0,
+        help="Upper limit of quantitation (default: 1300.0).",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("output"),
+        help="Directory to write output CSV files (default: output).",
+    )
+    parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        help="Logging verbosity (default: INFO).",
+    )
+    return parser
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    lloq = 15.0
-    uloq = 1300.0
-    input_df = load_input_data()
+    args = _build_cli_parser().parse_args()
+    logging.basicConfig(level=getattr(logging, args.log_level), format="%(levelname)s %(message)s")
+    lloq = args.lloq
+    uloq = args.uloq
+    output_dir = args.output_dir
+    input_df = load_input_data(args.input)
     preprocessed_df, invalid_row_log = preprocess_input_data(input_df)
 
     if not invalid_row_log.empty:
@@ -883,3 +958,13 @@ if __name__ == "__main__":
     print(std_bcc_data)
     print("\nSTD_Stats")
     print(std_bcc_stats)
+
+    write_output_tables(
+        output_dir=output_dir,
+        qc_data=qc_data,
+        qc_stats=qc_stats,
+        std_data=std_bcc_data,
+        std_stats=std_bcc_stats,
+        invalid_row_log=invalid_row_log,
+    )
+    _log_step("OUTPUT", "1/1 Wrote output tables", f"dir={output_dir.resolve()}")
