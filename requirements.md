@@ -11,7 +11,12 @@
 ## 2) Current assumptions (explicit)
 - Use Pandas instead of Polars for implementation.
 - Keep all filtering rule comparisons case-insensitive after trimming whitespace.
-- For phase 1 implementation, QC run-level failure is computed from QC-only criteria; cross-table propagation is deferred.
+- During preprocessing, rows with non-empty schema-invalid typed values are logged and removed.
+- Empty values are allowed and should not cause row removal by themselves.
+- Circular QC/STD run-failure dependency is resolved using union policy:
+- compute QC base failures and STD base failures independently,
+- final failed runs = `qc_base_failed ∪ std_base_failed`,
+- apply final failed runs in both outputs.
 - Rows with malformed `Sample Label` for QC parsing are dropped from QC output generation.
 - If a stats column has fewer than 2 accepted points, `Inter-Assay SD` is `NaN` (sample SD uses `n-1` denominator).
 
@@ -41,7 +46,10 @@
 - `label_set_number`
 - `label_concentration`
 6. Drop the original `Sample Label` column after parsing so downstream logic uses parsed fields.
-7. Allow invalid rows to become `NaN`, then drop rows only when specific output logic requires those fields.
+7. Detect schema-invalid rows where a field is non-empty but fails type parsing (date/int/float).
+8. Log schema-invalid rows and drop them from the preprocessed dataset.
+9. Keep empty/null values (do not treat empties as schema-invalid).
+10. After preprocessing cleanup, output-specific logic may still drop rows if required fields are mandatory for that output.
 
 ## 4) QC requirements
 
@@ -72,7 +80,7 @@
 5. Run-level failure criteria:
 - Any QC level has `< 1/2` valid sets, OR
 - `< 2/3` valid sets across all QC sets, OR
-- Run failed in `STD_Data` (deferred while STD is incomplete).
+- Run failed in `STD_Data` (resolved via union policy with STD base run failures).
 6. For failed runs:
 - Prefix `#` on `Run ID`.
 
@@ -156,7 +164,7 @@ flowchart TD
     E --> F["Set Fail If abs(%RE)>20 Or %CV>20"]
     F --> G["Prefix # On Failed Result Cells"]
     G --> H["Pivot To Wide Result/%CV/%RE Columns"]
-    H --> I["Compute QC Run Fail From QC Base Rules"]
+    H --> I["Compute QC Base Run Fail + STD Base Run Fail, Then Union"]
     I --> J["Prefix # On Failed Run IDs"]
     J --> K["Compute QC Stats Using Accepted Sets/Runs"]
 ```
@@ -170,7 +178,7 @@ flowchart TD
     D --> E["Set Fail If Deactivated Or Non-numeric Value"]
     E --> F["Write N/A For Failed STD Sets"]
     F --> G["Build One Row Per Run With BCC_STD Columns"]
-    G --> H["Compute STD Run Fail Rules"]
+    G --> H["Compute STD Base Run Fail + QC Base Run Fail, Then Union"]
     H --> I["Prefix * On Failed Run IDs"]
     I --> J["Compute STD Stats Using Accepted Sets/Runs"]
 ```
